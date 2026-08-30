@@ -5,10 +5,13 @@
 	import { X, Download, AlertTriangle } from '@lucide/svelte';
 
 	const BROWSER_UNPLAYABLE_VIDEO = new Set(['avi', 'wmv', 'flv', 'mpg', 'mpeg']);
+	const VIDEO_FORWARD_BUFFER_SECONDS = 60;
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let plyrInstance: any = null;
 	let hlsInstance: any = null;
+	let bufferListenersAbort: AbortController | null = null;
+	let bufferProgressTimer: ReturnType<typeof setInterval> | null = null;
 	let isUnsupported = $state(false);
 
 	let item = $derived(playerStore.activeVideoItem);
@@ -60,7 +63,12 @@
 		// Attach HLS or direct src
 		if (isHls) {
 			if (Hls.isSupported()) {
-				hlsInstance = new Hls({ enableWorker: true });
+				hlsInstance = new Hls({
+					enableWorker: true,
+					maxBufferLength: VIDEO_FORWARD_BUFFER_SECONDS,
+					maxMaxBufferLength: VIDEO_FORWARD_BUFFER_SECONDS
+				});
+				hlsInstance.on(Hls.Events.BUFFER_APPENDED, () => scheduleVideoBufferProgress(videoEl));
 				hlsInstance.loadSource(playUrl);
 				hlsInstance.attachMedia(videoEl);
 			} else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
@@ -104,6 +112,7 @@
 			captions: { active: Boolean(item.subs), update: true },
 			seekTime: 10
 		});
+		setupVideoBufferProgress(videoEl);
 
 		const playPromise = plyrInstance.play();
 		if (playPromise && typeof playPromise.catch === 'function') {
@@ -112,6 +121,10 @@
 	}
 
 	function cleanupPlayer() {
+		bufferListenersAbort?.abort();
+		bufferListenersAbort = null;
+		if (bufferProgressTimer) clearInterval(bufferProgressTimer);
+		bufferProgressTimer = null;
 		if (plyrInstance) {
 			plyrInstance.destroy();
 			plyrInstance = null;
@@ -120,6 +133,44 @@
 			hlsInstance.destroy();
 			hlsInstance = null;
 		}
+	}
+
+	// Plyr reads buffered.end(0), which becomes the stale pre-seek range after
+	// the browser appends a new range around the playhead. Keep the gray bar on
+	// the range that can actually sustain playback from the current position.
+	function setupVideoBufferProgress(video: HTMLVideoElement) {
+		bufferListenersAbort?.abort();
+		if (bufferProgressTimer) clearInterval(bufferProgressTimer);
+		bufferListenersAbort = new AbortController();
+		const update = () => scheduleVideoBufferProgress(video);
+		for (const event of ['durationchange', 'loadedmetadata', 'progress', 'seeking', 'seeked', 'timeupdate']) {
+			video.addEventListener(event, update, { signal: bufferListenersAbort.signal });
+		}
+		bufferProgressTimer = setInterval(() => syncVideoBufferProgress(video), 250);
+		update();
+	}
+
+	function scheduleVideoBufferProgress(video: HTMLVideoElement | null) {
+		if (video) requestAnimationFrame(() => syncVideoBufferProgress(video));
+	}
+
+	function syncVideoBufferProgress(video: HTMLVideoElement) {
+		const progress = video.closest('.plyr')?.querySelector<HTMLProgressElement>('.plyr__progress__buffer');
+		if (!progress || !Number.isFinite(video.duration) || video.duration <= 0) return;
+
+		const playhead = video.currentTime;
+		let bufferedEnd = playhead;
+		const tolerance = 0.25;
+		for (let index = 0; index < video.buffered.length; index++) {
+			const start = video.buffered.start(index);
+			const end = video.buffered.end(index);
+			if (playhead >= start - tolerance && playhead <= end + tolerance) {
+				bufferedEnd = Math.max(playhead, end);
+				break;
+			}
+		}
+
+		progress.value = Math.min(100, Math.max(0, bufferedEnd / video.duration * 100));
 	}
 
 	function handleClose() {
@@ -152,7 +203,7 @@
 						</a>
 					</div>
 				{:else}
-					<video bind:this={videoEl} playsinline controls preload="metadata" class="plyr-video-el"></video>
+					<video bind:this={videoEl} playsinline controls preload="auto" class="plyr-video-el"></video>
 				{/if}
 			</div>
 		</div>

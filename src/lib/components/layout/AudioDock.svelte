@@ -4,6 +4,8 @@
 	import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, ListMusic, Radio } from '@lucide/svelte';
 
 	let audioEl: HTMLAudioElement;
+	let playedPercent = $state(0);
+	let bufferedPercent = $state(0);
 
 	let isRadioStream = $derived(
 		playerStore.activeAudioItem?.cat === 'radio' ||
@@ -26,6 +28,7 @@
 				? streamUrl
 				: window.location.origin + streamUrl;
 			if (audioEl.src !== absolute) {
+				resetBufferProgress();
 				audioEl.src = streamUrl;
 				if (playerStore.isPlayingAudio) {
 					audioEl.play().catch(() => {});
@@ -37,6 +40,7 @@
 			audioEl.pause();
 			audioEl.removeAttribute('src');
 			audioEl.load();
+			resetBufferProgress();
 		}
 	});
 
@@ -54,7 +58,35 @@
 		if (audioEl) {
 			playerStore.audioProgress = audioEl.currentTime;
 			playerStore.audioDuration = audioEl.duration || 0;
+			updateBufferProgress();
 		}
+	}
+
+	function updateBufferProgress() {
+		if (!audioEl || !Number.isFinite(audioEl.duration) || audioEl.duration <= 0) {
+			resetBufferProgress();
+			return;
+		}
+
+		const playhead = audioEl.currentTime;
+		let bufferedEnd = playhead;
+		const tolerance = 0.25;
+		for (let index = 0; index < audioEl.buffered.length; index++) {
+			const start = audioEl.buffered.start(index);
+			const end = audioEl.buffered.end(index);
+			if (playhead >= start - tolerance && playhead <= end + tolerance) {
+				bufferedEnd = Math.max(playhead, end);
+				break;
+			}
+		}
+
+		playedPercent = Math.min(100, Math.max(0, playhead / audioEl.duration * 100));
+		bufferedPercent = Math.min(100, Math.max(playedPercent, bufferedEnd / audioEl.duration * 100));
+	}
+
+	function resetBufferProgress() {
+		playedPercent = 0;
+		bufferedPercent = 0;
 	}
 
 	function handleSeek(e: Event) {
@@ -93,7 +125,13 @@
 
 <audio
 	bind:this={audioEl}
+	preload="auto"
 	ontimeupdate={handleTimeUpdate}
+	ondurationchange={updateBufferProgress}
+	onloadedmetadata={updateBufferProgress}
+	onprogress={updateBufferProgress}
+	onseeking={updateBufferProgress}
+	onseeked={updateBufferProgress}
 	onended={() => playerStore.nextAudio()}
 ></audio>
 
@@ -153,6 +191,7 @@
 						value={playerStore.audioProgress}
 						oninput={handleSeek}
 						class="scrubber"
+						style={`--played-percent: ${playedPercent}%; --buffered-percent: ${bufferedPercent}%`}
 					/>
 					<span class="time-text">{formatTime(playerStore.audioDuration)}</span>
 				{/if}
@@ -302,6 +341,46 @@
 		border-radius: var(--radius-full);
 		accent-color: var(--accent-cyan);
 		cursor: pointer;
+	}
+
+	.scrubber {
+		-webkit-appearance: none;
+		appearance: none;
+		background: linear-gradient(to right,
+			var(--accent-cyan) 0,
+			var(--accent-cyan) var(--played-percent, 0%),
+			rgba(255, 255, 255, 0.35) var(--played-percent, 0%),
+			rgba(255, 255, 255, 0.35) var(--buffered-percent, 0%),
+			rgba(255, 255, 255, 0.12) var(--buffered-percent, 0%),
+			rgba(255, 255, 255, 0.12) 100%);
+	}
+
+	.scrubber::-webkit-slider-runnable-track {
+		height: 4px;
+		background: transparent;
+	}
+
+	.scrubber::-webkit-slider-thumb {
+		-webkit-appearance: none;
+		width: 12px;
+		height: 12px;
+		margin-top: -4px;
+		border: 0;
+		border-radius: 50%;
+		background: #ffffff;
+	}
+
+	.scrubber::-moz-range-track {
+		height: 4px;
+		background: transparent;
+	}
+
+	.scrubber::-moz-range-thumb {
+		width: 12px;
+		height: 12px;
+		border: 0;
+		border-radius: 50%;
+		background: #ffffff;
 	}
 
 	.player-right {
