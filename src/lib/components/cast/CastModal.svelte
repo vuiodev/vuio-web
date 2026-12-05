@@ -53,10 +53,14 @@
 									class="renderer-item glass-card"
 									onclick={() => handleSelectRenderer(r)}
 								>
-									<Tv size={24} class="text-cyan" />
+									{#if r.capabilities.video}
+										<Tv size={24} class="text-cyan" />
+									{:else}
+										<Radio size={24} class="text-cyan" />
+									{/if}
 									<div class="renderer-info">
-										<span class="renderer-name">{r.name}</span>
-										<span class="renderer-type">{r.device_type} • {r.ip}</span>
+										<span class="renderer-name">{r.name || r.friendly_name}</span>
+										<span class="renderer-type">{r.device_type || r.model_name} • {r.ip || r.location_url}</span>
 									</div>
 									<span class="btn btn-primary btn-sm">
 										{#if isLoading}
