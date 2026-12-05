@@ -21,12 +21,12 @@
 
 	function handleDirectPlay() {
 		if (!item) return;
-		handleClose();
 		if (item.cat === 'audio' || item.cat === 'radio') {
 			playerStore.playAudio(item, mediaStore.visibleFiles);
 		} else {
 			playerStore.openVideo(item);
 		}
+		handleClose();
 	}
 
 	function handleCast() {
